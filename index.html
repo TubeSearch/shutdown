@@ -14,45 +14,56 @@
     justify-content:center;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
-  #shutdown-btn {
-    width: 180px;
-    height: 180px;
-    border-radius: 50%;
-    border: 2px solid #ff3b30;
-    background: transparent;
-    color: #ff3b30;
-    font-size: 18px;
-    letter-spacing: 2px;
-    text-transform: uppercase;
-    cursor: pointer;
-    transition: all 0.2s ease;
+  #buttons {
+    display:flex;
+    flex-wrap:wrap;
+    gap:40px;
+    justify-content:center;
+    padding:20px;
   }
-  #shutdown-btn:hover {
-    background: #ff3b30;
-    color: #0a0a0a;
+  button {
+    width:180px;
+    height:180px;
+    border-radius:50%;
+    border:2px solid var(--c);
+    background:transparent;
+    color:var(--c);
+    font-size:16px;
+    line-height:1.4;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    cursor:pointer;
+    transition:all .2s ease;
   }
-  #shutdown-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
+  button:hover { background:var(--c); color:#0a0a0a; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  #now   { --c:#ff3b30; }
+  #later { --c:#32d6c8; }
+  #later.armed { --c:#ffb020; animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.55; } }
   #status {
-    position: absolute;
-    bottom: 40px;
-    color: #666;
-    font-size: 14px;
-    letter-spacing: 1px;
+    position:absolute;
+    bottom:40px;
+    color:#666;
+    font-size:14px;
+    letter-spacing:1px;
+    text-align:center;
+    padding:0 20px;
   }
 </style>
 </head>
 <body>
 
-<button id="shutdown-btn">Shutdown</button>
+<div id="buttons">
+  <button id="now">Shutdown<br>now</button>
+  <button id="later">Shutdown<br>after Life<br>dies</button>
+</div>
 <div id="status"></div>
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
   import {
-    getFirestore, doc, setDoc, serverTimestamp
+    getFirestore, doc, setDoc, onSnapshot, serverTimestamp
   } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
   const firebaseConfig = {
@@ -68,28 +79,55 @@
   const db = getFirestore(app);
   const cmdRef = doc(db, "commands", "pc");
 
-  const btn = document.getElementById("shutdown-btn");
+  const nowBtn = document.getElementById("now");
+  const laterBtn = document.getElementById("later");
   const status = document.getElementById("status");
 
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
+  let armed = false;
+
+  function render() {
+    laterBtn.classList.toggle("armed", armed);
+    laterBtn.innerHTML = armed ? "Armed<br>tap to<br>cancel" : "Shutdown<br>after Life<br>dies";
+    if (armed) status.textContent = "Waiting for Life to die...";
+    else if (status.textContent === "Waiting for Life to die...") status.textContent = "";
+  }
+
+  // Live view of the command doc so the button reflects the real state
+  onSnapshot(cmdRef, (snap) => {
+    const d = snap.data();
+    armed = !!(d && d.shutdown === true && d.processed === false && d.mode === "after_life");
+    if (d && d.processed === true && d.shutdown === true) {
+      status.textContent = d.mode === "after_life" ? "Life died. Shutting down." : "Shutting down.";
+    }
+    render();
+  });
+
+  async function send(data, msg) {
     status.textContent = "Sending...";
     try {
-      await setDoc(cmdRef, {
-        shutdown: true,
-        processed: false,
-        timestamp: serverTimestamp()
-      });
-      status.textContent = "Signal sent.";
+      await setDoc(cmdRef, { ...data, timestamp: serverTimestamp() });
+      status.textContent = msg;
+      return true;
     } catch (err) {
       status.textContent = "Error: " + err.message;
-      btn.disabled = false;
-      return;
+      return false;
     }
-    setTimeout(() => {
-      btn.disabled = false;
-      status.textContent = "";
-    }, 8000);
+  }
+
+  nowBtn.addEventListener("click", async () => {
+    nowBtn.disabled = true;
+    await send({ shutdown: true, processed: false, mode: "now" }, "Signal sent.");
+    setTimeout(() => { nowBtn.disabled = false; }, 8000);
+  });
+
+  laterBtn.addEventListener("click", async () => {
+    laterBtn.disabled = true;
+    if (armed) {
+      await send({ shutdown: false, processed: true, mode: "after_life" }, "Cancelled.");
+    } else {
+      await send({ shutdown: true, processed: false, mode: "after_life" }, "Armed.");
+    }
+    laterBtn.disabled = false;
   });
 </script>
 
